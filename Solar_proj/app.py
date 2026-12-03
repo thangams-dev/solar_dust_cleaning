@@ -1,23 +1,28 @@
+import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 
 import streamlit as st
 
-from core.config import AppConfig, ensure_directories
-from database.db_manager import DatabaseManager
-from hardware.serial_manager import SerialManager
-from simulation.sensor_simulator import SensorSimulator
-from ui import alerts_logs, ai_inspection, automatic_cleaning, historical_data
-from ui import live_monitoring, overview, settings, system_status
-from ui.cleaning import advance_demo_cleaning, check_hardware_cleaning_timeout
-from ui.cleaning import complete_hardware_cleaning
-from ui.common import add_alert, now_iso
-from ui.components import status_badge
+from core.data_files import ROOT, captures_path
+from core.loop_manager import set_paths
+from ui import control, history, live, logs, model
 from ui.theme import dashboard_css
-from utils.calculations import accumulate_energy
 
+
+SHOW_LEGACY_PAGES = False
+if os.environ.get("SOLAR_LEGACY") == "1":
+    SHOW_LEGACY_PAGES = True
 
 PAGES = {
+    "Control": "▶",
+    "Live": "◉",
+    "History": "▤",
+    "Model": "◎",
+    "Logs": "⚑",
+}
+
+LEGACY_PAGES = {
     "Overview": "⌂",
     "Live Monitoring": "◉",
     "AI Inspection": "◎",
@@ -40,54 +45,61 @@ PAGE_META = {
 }
 
 
-def _initialize() -> None:
-    if "config" not in st.session_state:
-        st.session_state.config = AppConfig()
-        ensure_directories(st.session_state.config)
-        st.session_state.db = DatabaseManager(st.session_state.config.database_path)
-        previous_demo = st.session_state.db.records(
-            "readings", limit=1, where="source LIKE 'Demo%'"
+def _initialize_legacy() -> None:
+    if "config" in st.session_state:
+        return
+    from core.config import AppConfig, ensure_directories
+    from database.db_manager import DatabaseManager
+    from simulation.sensor_simulator import SensorSimulator
+
+    st.session_state.config = AppConfig()
+    ensure_directories(st.session_state.config)
+    st.session_state.db = DatabaseManager(st.session_state.config.database_path)
+    previous_demo = st.session_state.db.records(
+        "readings", limit=1, where="source LIKE 'Demo%'"
+    )
+    previous_hardware = st.session_state.db.records(
+        "readings", limit=1, where="source = 'Hardware'"
+    )
+    demo_energy = float(previous_demo[0]["energy_wh"]) if previous_demo else 0.0
+    st.session_state.simulator = SensorSimulator(initial_energy_wh=demo_energy)
+    st.session_state.hardware_energy_wh = (
+        float(previous_hardware[0]["energy_wh"]) if previous_hardware else 0.0
+    )
+    st.session_state.previous_hardware_reading = None
+    st.session_state.started_at = time.monotonic()
+    latest_inspections = st.session_state.db.records(
+        "inspections", limit=1, where="source = 'Demo AI (simulated)'"
+    )
+    latest_cleanings = st.session_state.db.records(
+        "cleanings", limit=1, where="source = 'Demo (simulated)'"
+    )
+    st.session_state.last_inspection = latest_inspections[0] if latest_inspections else None
+    st.session_state.panel_condition = (
+        latest_inspections[0]["condition"] if latest_inspections else "Normal"
+    )
+    st.session_state.cleaning_status = "Idle"
+    if latest_cleanings:
+        latest_cleaning = latest_cleanings[0]
+        cleaning_is_current = (
+            not latest_inspections
+            or latest_cleaning["timestamp"] >= latest_inspections[0]["timestamp"]
         )
-        previous_hardware = st.session_state.db.records(
-            "readings", limit=1, where="source = 'Hardware'"
-        )
-        demo_energy = float(previous_demo[0]["energy_wh"]) if previous_demo else 0.0
-        hardware_energy = float(previous_hardware[0]["energy_wh"]) if previous_hardware else 0.0
-        st.session_state.simulator = SensorSimulator(initial_energy_wh=demo_energy)
-        st.session_state.hardware_energy_wh = hardware_energy
-        st.session_state.previous_hardware_reading = None
-        st.session_state.serial_manager = SerialManager()
-        st.session_state.started_at = time.monotonic()
-        latest_inspections = st.session_state.db.records(
-            "inspections", limit=1, where="source = 'Demo AI (simulated)'"
-        )
-        latest_cleanings = st.session_state.db.records(
-            "cleanings", limit=1, where="source = 'Demo (simulated)'"
-        )
-        st.session_state.last_inspection = latest_inspections[0] if latest_inspections else None
-        st.session_state.panel_condition = (
-            latest_inspections[0]["condition"] if latest_inspections else "Normal"
-        )
-        st.session_state.cleaning_status = "Idle"
-        if latest_cleanings:
-            latest_cleaning = latest_cleanings[0]
-            cleaning_is_current = (
-                not latest_inspections
-                or latest_cleaning["timestamp"] >= latest_inspections[0]["timestamp"]
+        if cleaning_is_current:
+            st.session_state.cleaning_status = latest_cleaning["status"]
+        if cleaning_is_current and "Completed" in latest_cleaning["status"]:
+            st.session_state.panel_condition = latest_cleaning["after_condition"]
+            st.session_state.last_cleaning_area = (
+                latest_cleaning["before_area"], latest_cleaning["after_area"]
             )
-            if cleaning_is_current:
-                st.session_state.cleaning_status = latest_cleaning["status"]
-            if cleaning_is_current and "Completed" in latest_cleaning["status"]:
-                st.session_state.panel_condition = latest_cleaning["after_condition"]
-                st.session_state.last_cleaning_area = (
-                    latest_cleaning["before_area"], latest_cleaning["after_area"]
-                )
-        st.session_state.demo_scenario = "Normal"
-        st.session_state.hardware_status = {}
-        st.session_state.dark_mode = False
+    st.session_state.demo_scenario = "Normal"
+    st.session_state.hardware_status = {}
+    st.session_state.dark_mode = False
 
 
-def _page_header(name: str, config: AppConfig, serial_manager: SerialManager) -> None:
+def _page_header(name: str, config) -> None:
+    from ui.components import status_badge
+
     title, description = PAGE_META[name]
     with st.container():
         left, right = st.columns([1.5, 1], vertical_alignment="center")
@@ -98,22 +110,13 @@ def _page_header(name: str, config: AppConfig, serial_manager: SerialManager) ->
                 unsafe_allow_html=True,
             )
         with right:
-            mode = "DEMO MODE" if config.operating_mode == "Demo Mode" else "HARDWARE MODE"
-            connection = (
-                "SIMULATED DEVICES" if config.operating_mode == "Demo Mode"
-                else ("SERIAL LINK OPEN" if serial_manager.connected else "SERIAL LINK CLOSED")
-            )
-            badges = st.columns(2, gap="small")
-            with badges[0]:
-                status_badge(mode)
-            with badges[1]:
-                status_badge(connection)
-            meta = st.columns([1, 1], vertical_alignment="center")
-            meta[0].caption(datetime.now().astimezone().strftime("%b %d · %H:%M:%S"))
-            meta[1].toggle("Dark mode", key="dark_mode")
+            status_badge("HARDWARE OWNER · full_loop.py")
+            st.caption(datetime.now().astimezone().strftime("%b %d · %H:%M:%S"))
 
 
 def _store_reading(data: dict, source: str) -> None:
+    from ui.common import now_iso
+
     st.session_state.db.insert("readings", {
         "timestamp": data.get("timestamp") or now_iso(),
         "voltage": float(data["voltage"]),
@@ -124,89 +127,21 @@ def _store_reading(data: dict, source: str) -> None:
     })
 
 
-def _update_hardware() -> None:
-    config = st.session_state.config
-    manager = st.session_state.serial_manager
-    connection_key = (config.operating_mode, config.serial_port, config.baud_rate)
-    if connection_key != st.session_state.get("serial_config_key"):
-        manager.disconnect()
-        st.session_state.serial_config_key = connection_key
-        if config.operating_mode == "Hardware Mode":
-            manager.connect(config.serial_port, config.baud_rate)
-    if config.operating_mode != "Hardware Mode":
-        manager.disconnect()
-        st.session_state.hardware_status = {"esp32": "Simulated", "sensor": "Simulated"}
-        return
-
-    st.session_state.hardware_status = {
-        "esp32": "Connected" if manager.connected else "Disconnected",
-        "sensor": "Awaiting data" if manager.connected else "Disconnected",
-        "servo": "Awaiting ESP32 status" if manager.connected else "Unavailable",
-    }
-    was_connected = st.session_state.get("last_esp32_connected")
-    if manager.connected != was_connected:
-        status = "Connected" if manager.connected else "Disconnected"
-        add_alert(st.session_state.db, "ESP32 connection changed",
-                  "Info" if manager.connected else "Warning",
-                  f"ESP32 is now {status.lower()}.", "Hardware")
-        st.session_state.last_esp32_connected = manager.connected
-        st.session_state.hardware_connected_at = time.monotonic()
-        st.session_state.sensor_disconnect_alerted = False
-    message = manager.read_message()
-    if not message:
-        last_sensor = st.session_state.get("last_sensor_monotonic")
-        connection_age = time.monotonic() - st.session_state.get("hardware_connected_at", time.monotonic())
-        sensor_age = time.monotonic() - last_sensor if last_sensor else connection_age
-        if manager.connected and sensor_age > 10:
-            st.session_state.hardware_status["sensor"] = "No sensor data"
-            if not st.session_state.get("sensor_disconnect_alerted"):
-                add_alert(st.session_state.db, "INA219 disconnected", "Warning",
-                          "No valid INA219 sensor message was received for 10 seconds.",
-                          "Hardware")
-                st.session_state.sensor_disconnect_alerted = True
-        return
-    if message["type"] == "sensor":
-        voltage, current, power = message["voltage"], message["current"], message["power"]
-        if (voltage > config.voltage_limit or current > config.current_limit
-                or power > config.power_limit):
-            add_alert(st.session_state.db, "Invalid sensor data", "Warning",
-                      "ESP32 sensor reading exceeded a configured electrical limit; reading was not stored.",
-                      "Hardware")
-            return
-        previous = st.session_state.get("previous_hardware_reading")
-        energy = float(previous["energy_wh"]) if previous else st.session_state.hardware_energy_wh
-        timestamp = datetime.now(timezone.utc)
-        if previous:
-            elapsed = max(0.0, (timestamp - previous["timestamp"]).total_seconds())
-            energy = accumulate_energy(energy, previous["power"], power, elapsed)
-        st.session_state.previous_hardware_reading = {
-            "timestamp": timestamp, "power": power, "energy_wh": energy,
-        }
-        st.session_state.hardware_energy_wh = energy
-        data = {"voltage": voltage, "current": current, "power": power,
-                "energy_wh": energy, "timestamp": message.get("timestamp") or timestamp.isoformat()}
-        _store_reading(data, "Hardware")
-        st.session_state.hardware_status["sensor"] = "Receiving data"
-        st.session_state.last_sensor_update = timestamp.isoformat()
-        st.session_state.last_sensor_monotonic = time.monotonic()
-        st.session_state.sensor_disconnect_alerted = False
-    elif message["type"] == "cleaning_status":
-        st.session_state.hardware_status["servo"] = message["status"]
-        complete_hardware_cleaning(st.session_state.db, message["status"])
-    elif message["type"] == "error":
-        add_alert(st.session_state.db, "Invalid sensor data", "Warning",
-                  message["message"], "Hardware")
-        st.session_state.hardware_status["last_error"] = message["message"]
-
-
 def _update_demo() -> None:
+    from ui.cleaning import advance_demo_cleaning
+
     fault = st.session_state.get("demo_fault", "")
     now = time.monotonic()
     last_sample = st.session_state.get("last_demo_sample_time")
-    if (fault != "Sensor Disconnected"
-            and (last_sample is None or now - last_sample >= st.session_state.config.sampling_interval)):
+    if (
+        fault != "Sensor Disconnected"
+        and (
+            last_sample is None
+            or now - last_sample >= st.session_state.config.sampling_interval
+        )
+    ):
         data = st.session_state.simulator.reading()
-        data["timestamp"] = now_iso()
+        data["timestamp"] = datetime.now().astimezone().isoformat()
         _store_reading(data, "Demo (simulated)")
         st.session_state.last_demo_sample_time = now
     advance_demo_cleaning(st.session_state.db)
@@ -218,37 +153,42 @@ def _update_demo() -> None:
     }
 
 
-def _render_page(name: str) -> None:
+def _render_legacy_page(name: str) -> None:
+    from ui import alerts_logs, ai_inspection, automatic_cleaning, historical_data
+    from ui import live_monitoring, overview, settings, system_status
+
     config = st.session_state.config
     db = st.session_state.db
     simulator = st.session_state.simulator
-    serial_manager = st.session_state.serial_manager
-    _page_header(name, config, serial_manager)
+    _page_header(name, config)
     if config.operating_mode == "Demo Mode":
         _update_demo()
-    else:
-        _update_hardware()
-        check_hardware_cleaning_timeout(db, config, serial_manager)
-    page_handlers = {
-        "Overview": lambda: overview.render(db, config, simulator, serial_manager),
-        "Live Monitoring": lambda: live_monitoring.render(db, config, serial_manager),
-        "AI Inspection": lambda: ai_inspection.render(db, config, serial_manager),
-        "Automatic Cleaning": lambda: automatic_cleaning.render(db, config, serial_manager),
+    handlers = {
+        "Overview": lambda: overview.render(db, config, simulator, None),
+        "Live Monitoring": lambda: live_monitoring.render(db, config, None),
+        "AI Inspection": lambda: ai_inspection.render(db, config, None),
+        "Automatic Cleaning": lambda: automatic_cleaning.render(db, config, None),
         "Historical Data": lambda: historical_data.render(db, config),
         "Alerts & Logs": lambda: alerts_logs.render(db),
-        "System Status": lambda: system_status.render(db, config, serial_manager),
-        "Settings": lambda: settings.render(config, db, simulator, serial_manager),
+        "System Status": lambda: system_status.render(db, config, None),
+        "Settings": lambda: settings.render(config, db, simulator, None),
     }
-    page_handlers[name]()
+    handlers[name]()
 
 
 def main() -> None:
-    st.set_page_config(page_title="Solar Insight | Panel Monitor",
-                       page_icon="☀", layout="wide", initial_sidebar_state="expanded")
-    _initialize()
-    if "appearance_preference" in st.session_state:
-        st.session_state.dark_mode = st.session_state.appearance_preference == "Dark"
+    st.set_page_config(
+        page_title="Solar Dashboard",
+        page_icon="☀",
+        layout="wide",
+        initial_sidebar_state="expanded",
+    )
+    st.session_state.setdefault("dark_mode", False)
     st.markdown(dashboard_css(st.session_state.dark_mode), unsafe_allow_html=True)
+    page_options = dict(PAGES)
+    if SHOW_LEGACY_PAGES:
+        page_options.update(LEGACY_PAGES)
+
     with st.sidebar:
         st.markdown(
             '<div class="brand-mark"><div class="brand-icon">☀</div><div>'
@@ -256,35 +196,47 @@ def main() -> None:
             '<div class="brand-subtitle">Solar Monitoring System</div></div></div>',
             unsafe_allow_html=True,
         )
-        page = st.radio("Navigation", list(PAGES),
-                        format_func=lambda value: f"{PAGES[value]}  {value}",
-                        key="navigation")
-        st.divider()
-        config = st.session_state.config
-        st.caption("OPERATING MODE")
-        status_badge("DEMO MODE" if config.operating_mode == "Demo Mode" else "HARDWARE MODE")
-        connection = (
-            "SIMULATED DEVICES" if config.operating_mode == "Demo Mode"
-            else ("SERIAL LINK OPEN" if st.session_state.serial_manager.connected
-                  else "SERIAL LINK CLOSED")
+        page = st.radio(
+            "Navigation",
+            list(page_options),
+            format_func=lambda value: f"{page_options[value]}  {value}",
+            key="navigation",
         )
-        status_badge(connection)
-        st.caption(f"Refresh interval · {config.sampling_interval}s")
-        if st.button("Reset Demo State", width="stretch"):
-            st.session_state.simulator.set_scenario("Normal")
-            st.session_state.panel_condition = "Normal" if config.operating_mode == "Demo Mode" else "Unknown"
-            st.session_state.cleaning_status = "Idle"
-            st.session_state.cleaning_progress = 0
-            st.session_state.demo_scenario = "Normal"
-            st.session_state.demo_fault = ""
-            st.session_state.last_inspection = None
-            st.session_state.last_cleaning_area = None
-            st.session_state.cleaning_images = None
-            st.success("Demo state reset; history was preserved.")
-    run_page = st.fragment(run_every=1)(
-        lambda: _render_page(page)
-    )
-    run_page()
+        if SHOW_LEGACY_PAGES and page in LEGACY_PAGES:
+            _initialize_legacy()
+        st.toggle("Dark mode", key="dark_mode")
+        st.caption("Refresh interval · 5 seconds")
+        if page in LEGACY_PAGES and "simulator" in st.session_state:
+            if st.button("Reset Demo State", width="stretch"):
+                st.session_state.simulator.set_scenario("Normal")
+                st.session_state.panel_condition = (
+                    "Normal"
+                    if st.session_state.config.operating_mode == "Demo Mode"
+                    else "Unknown"
+                )
+                st.session_state.cleaning_status = "Idle"
+                st.session_state.cleaning_progress = 0
+                st.session_state.demo_scenario = "Normal"
+                st.session_state.demo_fault = ""
+                st.session_state.last_inspection = None
+                st.session_state.last_cleaning_area = None
+                st.session_state.cleaning_images = None
+                st.success("Demo state reset; history was preserved.")
+
+    if page == "Control":
+        set_paths(ROOT, captures_path())
+        control.render()
+    elif page == "Live":
+        live.render()
+    elif page == "History":
+        history.render()
+    elif page == "Model":
+        model.render()
+    elif page == "Logs":
+        logs.render()
+    else:
+        _initialize_legacy()
+        _render_legacy_page(page)
 
 
 if __name__ == "__main__":

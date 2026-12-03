@@ -7,7 +7,7 @@ from ui.common import add_alert, now_iso, simulated_cleaning_images
 
 
 def start_cleaning(db, mode: str, condition: str, confidence: float,
-                   threshold: float, serial_manager=None, reason: str = "Dust detected",
+                   threshold: float, hardware=None, reason: str = "Dust detected",
                    before_area: float | None = None, dust_threshold: float = 0,
                    result_source: str | None = None) -> bool:
     expected_source = "Demo AI (simulated)" if mode == "Demo Mode" else "Real AI"
@@ -17,18 +17,8 @@ def start_cleaning(db, mode: str, condition: str, confidence: float,
         )
     require_cleaning_allowed(condition, confidence, threshold, before_area, dust_threshold)
     if mode == "Hardware Mode":
-        if not serial_manager or not serial_manager.send("START_CLEANING"):
-            message = serial_manager.last_error if serial_manager else "Serial connection is unavailable."
-            add_alert(db, "Servo command failed", "Critical", message, "Hardware")
-            st.error(f"ESP32 did not accept the cleaning command: {message}")
-            return False
-        st.session_state.cleaning_status = "Cleaning in Progress"
-        st.session_state.cleaning_started = time.monotonic()
-        st.session_state.hardware_cleaning_before = {
-            "reason": reason, "condition": condition, "area": float(before_area or 0),
-        }
-        add_alert(db, "Cleaning started", "Info", "ESP32 accepted START_CLEANING; awaiting hardware confirmation.", "Hardware")
-        return True
+        st.info("Hardware is controlled by full_loop.py, see the Control page.")
+        return False
 
     st.session_state.cleaning_status = "Cleaning in Progress"
     st.session_state.cleaning_started = time.monotonic()
@@ -42,14 +32,9 @@ def start_cleaning(db, mode: str, condition: str, confidence: float,
     return True
 
 
-def stop_cleaning(db, mode: str, serial_manager=None) -> None:
+def stop_cleaning(db, mode: str, hardware=None) -> None:
     if mode == "Hardware Mode":
-        if not serial_manager or not serial_manager.send("STOP_CLEANING"):
-            message = serial_manager.last_error if serial_manager else "Serial connection is unavailable."
-            add_alert(db, "Servo command failed", "Critical", message, "Hardware")
-            st.error(f"ESP32 did not accept the stop command: {message}")
-            return
-        st.session_state.cleaning_status = "Stop requested — awaiting ESP32"
+        st.info("Hardware is controlled by full_loop.py, see the Control page.")
         return
     if st.session_state.get("cleaning_status") == "Cleaning in Progress":
         before = st.session_state.get("cleaning_before", {})
@@ -126,14 +111,5 @@ def complete_hardware_cleaning(db, status: str) -> None:
                   f"ESP32 reported cleaning status: {status}.", "Hardware")
 
 
-def check_hardware_cleaning_timeout(db, config, serial_manager) -> None:
-    if st.session_state.get("cleaning_status") != "Cleaning in Progress":
-        return
-    started = st.session_state.get("cleaning_started")
-    if started is None or time.monotonic() - started <= config.cleaning_timeout:
-        return
-    serial_manager.send("STOP_CLEANING")
-    st.session_state.cleaning_status = "Cleaning Failed (timeout)"
-    add_alert(db, "Cleaning failed", "Critical",
-              "ESP32 did not confirm cleaning completion before the configured timeout.",
-              "Hardware")
+def check_hardware_cleaning_timeout(db, config, hardware=None) -> None:
+    return

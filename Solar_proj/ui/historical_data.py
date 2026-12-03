@@ -3,7 +3,7 @@ from datetime import date, datetime, time, timedelta, timezone
 import pandas as pd
 import streamlit as st
 
-from ui.common import plot_readings
+from ui.common import COLOR_VALUES, plot_readings
 from ui.components import local_timestamp, section_header
 from utils.exporters import records_to_csv
 
@@ -52,10 +52,10 @@ def render(db, config):
         section_header(label)
         if table == "readings":
             for key, title, color in (
-                ("voltage", "Voltage", "#2563EB"),
-                ("current", "Current", "#F59E0B"),
-                ("power", "Power", "#16A34A"),
-                ("energy_wh", "Energy", "#7C3AED"),
+                ("voltage", "Voltage", COLOR_VALUES["brand-blue"]),
+                ("current", "Current", COLOR_VALUES["brand-orange"]),
+                ("power", "Power", COLOR_VALUES["chart-green"]),
+                ("energy_wh", "Energy", COLOR_VALUES["chart-purple"]),
             ):
                 plot_readings(records, key, title, color)
         if records:

@@ -11,9 +11,11 @@
     ANGLE n    move slowly to angle n (0-180), for calibration
     ABORT      stop the sweep and return to park
     STATUS     print one status line
+    HEADER     print the column names of the DATA line
 
   ESP32 -> laptop lines:
     READY,v2
+    HEADER,tag,voltage_V,current_mA,power_mW,avg10s_power_mW,state
     DATA,volt_V,current_mA,power_mW,avg10s_power_mW,STATE
     EVT,CLEAN_START,passes | EVT,CLEAN_DONE | EVT,TEST_DONE
     EVT,CLEAN_ABORT,reason | EVT,MOVE_DONE,angle
@@ -50,9 +52,19 @@
 // ---------- Cleaning safety limits ----------
 #define CLEAN_PASSES        3             // one pass = park -> far -> park
 #define CLEAN_TIMEOUT_MS    40000UL       // abort if a sweep takes longer
-#define MIN_CLEAN_GAP_MS    120000UL      // cooldown between cleanings
-#define MAX_CLEANS_PER_HOUR 3
+#define DEMO_MODE 1   // 1 = demo (60 s gap), 0 = real (120 s gap)
+#if DEMO_MODE
+#define MIN_CLEAN_GAP_MS    60000UL       // demo: one clean per minute
+#else
+#define MIN_CLEAN_GAP_MS    60000UL      // cooldown between cleanings
+#endif
+#define MAX_CLEANS_PER_HOUR 60
 #define HOUR_MS             3600000UL
+
+// ---------- Serial output style ----------
+// 1 = readable labels for the terminal:  Vol: 0.884 V | Cur: 0.10 mA | ...
+// 0 = DATA,... format for the laptop program (set 0 before using the dashboard)
+#define HUMAN_READABLE 1
 
 // ---------- Sensor ----------
 #define SAMPLE_INTERVAL_MS 1000
@@ -107,6 +119,13 @@ void abortSweep(const char* reason);
 const char* cleanBlockReason();
 void purgeCleanTimes();
 void printStatus();
+void printDataHeader();
+
+// Names of the values in each DATA line (same order as the print below)
+void printDataHeader()
+{
+    Serial.println("HEADER,tag,voltage_V,current_mA,power_mW,avg10s_power_mW,state");
+}
 
 void setup()
 {
@@ -127,6 +146,9 @@ void setup()
     }
 
     Serial.println("READY,v2");
+#if !HUMAN_READABLE
+    printDataHeader();
+#endif
     if (!sensorReady)
     {
         Serial.println("ERR,INA219");
@@ -221,6 +243,10 @@ void processCommand(String cmd)
             abortSweep("USER");
         }
     }
+    else if (cmd == "HEADER")
+    {
+        printDataHeader();
+    }
     else if (cmd == "STATUS")
     {
         printStatus();
@@ -271,6 +297,18 @@ void updateSensor()
     }
     avgPower = sum / powerCount;
 
+#if HUMAN_READABLE
+    Serial.print("Vol: ");
+    Serial.print(voltage, 3);
+    Serial.print(" V | Cur: ");
+    Serial.print(current, 2);
+    Serial.print(" mA | Pow: ");
+    Serial.print(power, 2);
+    Serial.print(" mW | Avg10s: ");
+    Serial.print(avgPower, 2);
+    Serial.print(" mW | ");
+    Serial.println(systemState == CLEANING ? "CLEANING" : "IDLE");
+#else
     Serial.print("DATA,");
     Serial.print(voltage, 3);
     Serial.print(",");
@@ -281,6 +319,7 @@ void updateSensor()
     Serial.print(avgPower, 2);
     Serial.print(",");
     Serial.println(systemState == CLEANING ? "CLEANING" : "IDLE");
+#endif
 
     // Heuristic: voltage present but no current -> panel not driving a load
     if (voltage > NO_LOAD_MIN_V && current < NO_LOAD_MAX_MA &&

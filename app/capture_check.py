@@ -31,12 +31,17 @@ from app.panel_roi import warp_to_panel  # noqa: E402
 from predict import build_transform, labels_path_for, make_model  # noqa: E402
 
 # Stable path (by USB port). Keep the camera in the same port.
-CAMERA_PATH = "/dev/v4l/by-path/pci-0000:c4:00.3-usb-0:1:1.0-video-index0"
-MODEL_PATH = PROJECT_ROOT / "model" / "model_v2.pt"
+import glob, os
+CAMERA_PATH = os.environ.get("SOLAR_CAMERA") or (
+    [c for c in sorted(glob.glob("/dev/v4l/by-id/*-video-index0")) if "Chicony" not in c]
+    or sorted(glob.glob("/dev/v4l/by-path/*-video-index0"))
+    or ["/dev/video0"]
+)[0]
+MODEL_PATH = PROJECT_ROOT / "model" / "model_v4_own.pt"
 OUTPUT_DIR = PROJECT_ROOT / "captures"
 LOG_PATH = OUTPUT_DIR / "checks.csv"
 
-FRAME_SIZE = (1280, 720)  # the ROI was calibrated at this size
+FRAME_SIZE = (640, 480)  # the ROI was calibrated at this size
 FRAME_COUNT = 3
 FRAME_GAP_S = 2.0
 WARMUP_FRAMES = 10

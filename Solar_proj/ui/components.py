@@ -5,6 +5,8 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
+from ui.common import COLOR_VALUES, chart_colors
+
 
 STATUS_STYLES = {
     "disconnected": "critical",
@@ -98,15 +100,16 @@ def electrical_figure(records: list[dict]):
     frame = pd.DataFrame(records)
     if frame.empty:
         return None
+    chart = chart_colors(st.session_state.get("dark_mode", False))
     frame = frame.sort_values("timestamp")
     figure = make_subplots(
         rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.07,
         subplot_titles=("Voltage (V)", "Current (mA)", "Power (W)"),
     )
     series = (
-        ("voltage", "#2563EB", "V"),
-        ("current", "#F59E0B", "mA"),
-        ("power", "#16A34A", "W"),
+        ("voltage", COLOR_VALUES["brand-blue"], "V"),
+        ("current", COLOR_VALUES["brand-orange"], "mA"),
+        ("power", COLOR_VALUES["chart-green"], "W"),
     )
     for row, (column, color, unit) in enumerate(series, start=1):
         values = frame[column] * 1000 if column == "current" else frame[column]
@@ -117,13 +120,20 @@ def electrical_figure(records: list[dict]):
             row=row, col=1,
         )
         figure.update_yaxes(title_text=unit, row=row, col=1, fixedrange=False,
-                            gridcolor="#E8EEF5", zeroline=False)
+                            gridcolor=chart["grid"], zeroline=False,
+                            title_font_color=chart["text"],
+                            tickfont_color=chart["text"])
     figure.update_layout(
         height=430, margin=dict(l=12, r=18, t=48, b=14), showlegend=False,
-        hovermode="x unified", plot_bgcolor="white", paper_bgcolor="white",
-        font=dict(family="Inter, sans-serif", color="#475569", size=11),
+        hovermode="x unified", plot_bgcolor=chart["surface"],
+        paper_bgcolor=chart["surface"],
+        font=dict(family="Inter, sans-serif",
+                  color=chart["text"], size=11),
     )
-    figure.update_xaxes(showgrid=False, tickformat="%H:%M", row=3, col=1)
+    figure.update_annotations(font_color=chart["title"])
+    figure.update_xaxes(showgrid=False, tickformat="%H:%M",
+                        title_font_color=chart["text"],
+                        tickfont_color=chart["text"], row=3, col=1)
     for row in (1, 2):
         figure.update_xaxes(showticklabels=False, row=row, col=1)
     return figure

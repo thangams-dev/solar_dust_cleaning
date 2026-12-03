@@ -11,8 +11,6 @@ class AppConfig:
     database_path: str = os.getenv("SOLAR_DATABASE_PATH", str(ROOT_DIR / "data" / "solar_monitor.db"))
     image_directory: str = os.getenv("SOLAR_IMAGE_DIRECTORY", str(ROOT_DIR / "data" / "images"))
     operating_mode: str = "Demo Mode"
-    serial_port: str = ""
-    baud_rate: int = 115200
     camera_index: int = 0
     sampling_interval: int = 3
     ina219_address: str = "0x40"

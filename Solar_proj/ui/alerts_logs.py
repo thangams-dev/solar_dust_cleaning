@@ -8,7 +8,7 @@ def _component(alert_type: str) -> str:
     lowered = alert_type.lower()
     if "ina219" in lowered or "sensor" in lowered:
         return "Electrical sensor"
-    if "esp32" in lowered or "serial" in lowered:
+    if "esp32" in lowered or "hardware" in lowered:
         return "ESP32"
     if "webcam" in lowered or "camera" in lowered:
         return "USB webcam"

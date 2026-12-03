@@ -42,7 +42,7 @@ def _recent_activity(db) -> list[dict]:
     return events
 
 
-def _run_demo_scenario(db, config, simulator, serial_manager, scenario: str) -> None:
+def _run_demo_scenario(db, config, simulator, scenario: str) -> None:
     st.session_state.demo_scenario = scenario
     if scenario in CONDITIONS:
         st.session_state.demo_fault = ""
@@ -57,7 +57,7 @@ def _run_demo_scenario(db, config, simulator, serial_manager, scenario: str) -> 
             try:
                 start_cleaning(
                     db, config.operating_mode, scenario, result["confidence"],
-                    config.minimum_confidence, serial_manager,
+                    config.minimum_confidence, None,
                     before_area=result["affected_area"],
                     dust_threshold=config.dust_threshold,
                     result_source=result["source"],
@@ -98,7 +98,7 @@ def _run_demo_scenario(db, config, simulator, serial_manager, scenario: str) -> 
             )
 
 
-def render(db, config, simulator, serial_manager):
+def render(db, config, simulator, hardware=None):
     source = "Demo (simulated)" if config.operating_mode == "Demo Mode" else "Hardware"
     inspection_source = "Demo AI (simulated)" if config.operating_mode == "Demo Mode" else "Real AI"
     reading_records = db.records("readings", limit=2, where="source = ?", params=(source,))
@@ -223,8 +223,8 @@ def render(db, config, simulator, serial_manager):
         else "Demo AI · simulated"
     )
     device_items = [
-        ("ESP32", hardware_status.get("esp32", "Simulated") if config.operating_mode == "Demo Mode"
-         else ("Serial port open · device unverified" if serial_manager.connected else "Disconnected")),
+        ("ESP32", "Hardware controlled by full_loop.py" if config.operating_mode == "Hardware Mode"
+         else "Simulated"),
         ("INA219", hardware_status.get("sensor", "Simulated") if config.operating_mode == "Demo Mode"
          else hardware_status.get("sensor", "Unavailable")),
         ("USB webcam", webcam_status),
@@ -252,6 +252,6 @@ def render(db, config, simulator, serial_manager):
             scenario_columns = st.columns(4)
             for column, scenario in zip(scenario_columns * 2, scenarios):
                 if column.button(scenario, width="stretch", key=f"scenario-{scenario}"):
-                    _run_demo_scenario(db, config, simulator, serial_manager, scenario)
+                    _run_demo_scenario(db, config, simulator, scenario)
                     st.rerun()
             st.caption(f"Active scenario · {st.session_state.get('demo_scenario', 'Normal')}")

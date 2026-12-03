@@ -3,11 +3,11 @@ from datetime import date, datetime, time, timedelta, timezone
 import pandas as pd
 import streamlit as st
 
-from ui.common import plot_readings
+from ui.common import COLOR_VALUES, plot_readings
 from ui.components import local_timestamp, metric_cards, section_header, status_badge
 
 
-def render(db, config, serial_manager):
+def render(db, config, hardware=None):
     source = "Demo (simulated)" if config.operating_mode == "Demo Mode" else "Hardware"
     st.caption(f"Data source · {source}. Other-mode history is not included in these live charts.")
     period = st.selectbox("Time range", ["Last 1 hour", "Last 6 hours", "Today", "Last 7 days",
@@ -32,8 +32,7 @@ def render(db, config, serial_manager):
                              params=(source, earliest), descending=False)
     if not records:
         if config.operating_mode == "Hardware Mode":
-            status_badge("ESP32 DISCONNECTED" if not serial_manager.connected else "AWAITING SENSOR DATA")
-            st.info("No hardware readings are available yet. Valid ESP32 telemetry will appear here when received.")
+            st.info("Hardware is controlled by full_loop.py, see the Control page.")
         else:
             st.info("No readings are available in this time range yet.")
         return
@@ -60,10 +59,10 @@ def render(db, config, serial_manager):
     st.caption(f"INA219 status · {sensor_status}")
     section_header("Electrical trends", f"{period} · {len(records)} stored readings")
     for key, title, color in (
-        ("voltage", "Voltage", "#2563EB"),
-        ("current", "Current", "#F59E0B"),
-        ("power", "Power", "#16A34A"),
-        ("energy_wh", "Energy generated", "#7C3AED"),
+        ("voltage", "Voltage", COLOR_VALUES["brand-blue"]),
+        ("current", "Current", COLOR_VALUES["brand-orange"]),
+        ("power", "Power", COLOR_VALUES["chart-green"]),
+        ("energy_wh", "Energy generated", COLOR_VALUES["chart-purple"]),
     ):
         plot_readings(records, key, title, color)
     section_header("Recent readings", "Newest records first")

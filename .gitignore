@@ -11,3 +11,21 @@ training/logs/
 .env
 training/reports/
 *.db
+
+# local and runtime files
+.venv/
+**/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.bak
+*.bak2
+*.bak3
+*.tmp
+*.log
+captures/
+own_photos/
+eval_day2/
+training/data/
+Solar_proj/data/
+model/*.pt

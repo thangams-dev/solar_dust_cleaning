@@ -133,7 +133,7 @@ def collect_own_photos(root: Path, supported_labels: set[str]) -> tuple[list[Pho
 
 
 def split_sessions(
-    photos: list[Photo], seed: int = SEED
+    photos: list[Photo], seed: int = SEED, holdout: set[str] | None = None
 ) -> tuple[list[Photo], list[Photo], dict[str, list[str]]]:
     sessions_by_label: dict[str, set[str]] = defaultdict(set)
     photos_by_label_session: dict[tuple[str, str], list[Photo]] = defaultdict(list)
@@ -146,7 +146,11 @@ def split_sessions(
     heldout: dict[str, list[str]] = {}
     for label, sessions_set in sorted(sessions_by_label.items()):
         sessions = sorted(sessions_set)
-        if len(sessions) >= 3:
+        if holdout:
+            # Same sessions held out for every class, so the test set has
+            # clean AND dusty photos from the same days and lighting.
+            test_sessions = {name for name in sessions if name in holdout}
+        elif len(sessions) >= 3:
             shuffled = sessions.copy()
             rng.shuffle(shuffled)
             test_count = max(1, round(0.20 * len(shuffled)))
@@ -313,6 +317,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--own-weight", type=float, default=3.0)
     parser.add_argument("--epochs", type=int, default=5)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument(
+        "--holdout",
+        default="",
+        help="Comma-separated session names held out as the test set for every class",
+    )
     return parser.parse_args()
 
 
@@ -338,7 +347,8 @@ def main() -> None:
         )
     if not own_photos:
         raise ValueError("No own photos matching model labels were found")
-    own_train, own_test, heldout_sessions = split_sessions(own_photos)
+    holdout = {name.strip() for name in arguments.holdout.split(",") if name.strip()}
+    own_train, own_test, heldout_sessions = split_sessions(own_photos, holdout=holdout)
     session_counts = {
         label: len({photo.session for photo in own_photos if photo.label == label})
         for label in labels

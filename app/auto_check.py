@@ -78,7 +78,7 @@ class Decider:
         self.repeat += 1
         self.last_clean = now
         self.streak = 0
-        return "WOULD_CLEAN (dry run, nothing sent)"
+        return "WOULD_CLEAN (confirmed)"
 
 
 def run_cycle(bundle, image_path: Path | None) -> dict:
